@@ -74,23 +74,14 @@ CRITICAL DESIGN RULES:
 3. Ensure the JSON is completely valid and correctly escaped.`;
   }
 
-  let model = "llama-3.1-8b-instant";
+  let model = "llama-3.3-70b-versatile";
   let messages = [
     { role: "system", content: systemPrompt },
     { role: "user", content: text }
   ];
 
   if (typeof text === 'string' && text.startsWith("data:image/")) {
-    model = "llama-3.2-11b-vision-preview";
-    messages = [
-      {
-        role: "user",
-        content: [
-          { type: "text", text: systemPrompt + "\n\nPlease process the information in this image according to the rules above. Extract all text, code, or describe the image." },
-          { type: "image_url", image_url: { url: text } }
-        ]
-      }
-    ];
+    throw new Error("Llama 3.2 Vision models are decommissioned on Groq's API. Please use raw text notes or code text directly. Vision support is currently unavailable on this tier.");
   }
 
   let lastError = null;
