@@ -23,19 +23,45 @@ export const processWithGroq = async (text, task = "format") => {
     }
   }
 
-  const apiKey1 = import.meta.env.VITE_GROQ_API_KEY;
-  const apiKey2 = import.meta.env.VITE_GROQ_API_KEY_2;
-  const apiKeys = [apiKey1, apiKey2].filter(Boolean);
+  const gatewayUrl = import.meta.env.VITE_AI_GATEWAY_URL;
+  const gatewayApiKey = import.meta.env.VITE_AI_GATEWAY_API_KEY;
+  const gatewayModel = import.meta.env.VITE_AI_MODEL || "qwen2.5:3b";
+  const gatewayVisionModel = import.meta.env.VITE_AI_VISION_MODEL || "unlimited-ocr";
 
-  if (apiKeys.length === 0) {
-    throw new Error("Groq API key not found in environment variables.");
+  let url = "";
+  let apiKeys = [];
+  let model = "";
+
+  if (gatewayUrl && gatewayApiKey) {
+    const cleanUrl = gatewayUrl.endsWith("/") ? gatewayUrl.slice(0, -1) : gatewayUrl;
+    url = `${cleanUrl}/chat/completions`;
+    apiKeys = [gatewayApiKey];
+    
+    const isImage = typeof text === 'string' && text.startsWith("data:image/");
+    model = isImage ? gatewayVisionModel : gatewayModel;
+  } else {
+    throw new Error("Groq API is blocked. Please configure VITE_AI_GATEWAY_URL and VITE_AI_GATEWAY_API_KEY in your env files.");
   }
 
   let systemPrompt = "";
   if (task === "format") {
     systemPrompt = "You are an AI study assistant. The user will provide raw notes, messy text, or random data. Your job is to format and summarize it into clean, readable, professional study notes using markdown. If the text is random characters (like an API key or ID), just explain politely what it appears to be, rather than formatting it as notes. Keep your response concise and directly provide the notes/explanation without filler greetings.";
   } else if (task === "explain_code") {
-    systemPrompt = "You are an expert programming instructor. You explain programming concepts in simple, easy-to-understand terms suitable for beginner students, using a warm and friendly teacher tone. The user will provide a code snippet. At the very beginning of your explanation, you MUST output a line specifying the topic of the code, formatted exactly as: 'Topic: [Topic Name]' (e.g., 'Topic: Recursion', 'Topic: Mathematics', 'Topic: Sorting', 'Topic: Dynamic Programming'). Then explain what the code does step-by-step, using simple analogies and short sentences. If the code is recursive or mathematical, trace each recursive or iterative call step-by-step (e.g., showing how the function calls itself with different arguments, then how it returns values back from the base case up to the final result). Format the response using subheadings and you MUST specify the line number or range of lines being executed in the original code for EACH step, formatted exactly as: '### Step X (Line Y): [Title]' or '### Step X (Lines Y-Z): [Title]' (e.g., '### Step 1 (Line 2): Initialize base case'). Trace each step. At the end of each step's explanation, if any variables are created or changed, list their updated values on a new line formatted exactly as: 'State: var1 = val1, var2 = val2' (e.g., 'State: x = 5, y = 10'). For recursive functions, you MUST also output the exact call stack at the end of each step (on its own line, before or after the State line) formatted exactly as: 'Call Stack: func(args1) [status1] -> func(args2) [status2] -> ...' (e.g., 'Call Stack: GCD(24, 36) [Suspended] -> GCD(24, 12) [Active]'). The status should be one of: 'Active', 'Suspended', or 'Base Case' or 'Returning [value]'. If it is not recursive, you can omit the Call Stack line. Every markdown code block you output MUST have a unique random 6-character lowercase alphanumeric id in the opening tag, formatted exactly like: ```[language] id=\"[random_6_char_id]\"```.";
+    systemPrompt = `You are an expert programming instructor who helps students learn code. Tailor your explanation based on the code provided:
+
+1. FOR RECURSIVE OR COMPLEX MATHEMETICAL/ALGORITHMIC CODE (e.g., Fibonacci, Factorial, Custom Sort, Binary Search):
+   - Output a step-by-step execution trace so the interactive visualizer player can render it.
+   - At the very beginning, output a single line: 'Topic: [Topic Name]' (e.g., 'Topic: Recursion', 'Topic: Sorting').
+   - Format each step heading exactly as: '### Step X (Line Y): [Title]' or '### Step X (Lines Y-Z): [Title]'.
+   - At the end of each step's explanation, output the variable states on a new line exactly as: 'State: var1 = val1, var2 = val2'.
+   - For recursive functions, you MUST output the call stack on its own line formatted exactly as: 'Call Stack: func(args1) [status1] -> func(args2) [status2] -> ...' (where status is 'Active', 'Suspended', 'Base Case', or 'Returning [value]').
+   - Every markdown code block you output MUST have a unique random 6-character lowercase alphanumeric id in the opening tag, formatted exactly like: \`\`\`[language] id="[random_6_char_id]"\`\`\`.
+
+2. FOR GENERAL CODE RUNS, SIMPLE NON-RECURSIVE CODE, OR WHEN CORRECTING SYNTAX/RUNTIME ERRORS:
+   - Do NOT output step-by-step headings, variables states, or call stacks. Keep the response clean and direct.
+   - Start with a clear section stating what was missed or caused the error (e.g., "What was missed: You missed a closing parenthesis at the end of print...").
+   - Provide the corrected code in a standard markdown code block. Keep original variable and function names.
+   - Provide a short 1-2 sentence explanation of why the fix works.`;
   } else if (task === "extract_blocks") {
     systemPrompt = `You are an AI assistant and JSON data extractor. You act as a friendly programming instructor, explaining complex ideas in simple, clean, student-friendly terms.
 Your task is to parse the user's text and return a valid JSON object containing a "blocks" array. Each block must represent a logical section, question, table, or code snippet.
@@ -74,21 +100,29 @@ CRITICAL DESIGN RULES:
 3. Ensure the JSON is completely valid and correctly escaped.`;
   }
 
-  let model = "llama-3.3-70b-versatile";
-  let messages = [
-    { role: "system", content: systemPrompt },
-    { role: "user", content: text }
-  ];
-
+  let messages = [];
   if (typeof text === 'string' && text.startsWith("data:image/")) {
-    throw new Error("Llama 3.2 Vision models are decommissioned on Groq's API. Please use raw text notes or code text directly. Vision support is currently unavailable on this tier.");
+    messages = [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: systemPrompt + "\n\nAnalyze this image." },
+          { type: "image_url", image_url: { url: text } }
+        ]
+      }
+    ];
+  } else {
+    messages = [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: text }
+    ];
   }
 
   let lastError = null;
   for (let i = 0; i < apiKeys.length; i++) {
     const currentKey = apiKeys[i];
     try {
-      const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      const response = await fetch(url, {
         method: "POST",
         headers: {
           "Authorization": `Bearer ${currentKey}`,
@@ -104,8 +138,8 @@ CRITICAL DESIGN RULES:
 
       if (!response.ok) {
         const errorData = await response.json();
-        const errorMessage = errorData.error?.message || "Failed to fetch from Groq";
-        console.warn(`Groq API Key ${i + 1} failed: ${errorMessage}. Trying next key.`);
+        const errorMessage = errorData.error?.message || "Failed to fetch from AI Gateway";
+        console.warn(`AI Gateway Key failed: ${errorMessage}`);
         lastError = new Error(errorMessage);
         continue;
       }
@@ -116,10 +150,10 @@ CRITICAL DESIGN RULES:
         usage: data.usage || { total_tokens: 0, prompt_tokens: 0, completion_tokens: 0 }
       };
     } catch (err) {
-      console.warn(`Request failed with Groq API Key ${i + 1}: ${err.message}. Trying next key.`);
+      console.warn(`Request failed with AI Gateway Key: ${err.message}`);
       lastError = err;
     }
   }
 
-  throw lastError || new Error("All Groq API keys failed.");
+  throw lastError || new Error("All AI Gateway keys failed.");
 };

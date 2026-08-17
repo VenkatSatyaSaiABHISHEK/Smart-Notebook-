@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   ArrowLeft, ArrowRight, Brain, Plus, Image as ImageIcon, FileText, Link as LinkIcon, 
-  Send, Loader2, Code, Play, CheckCircle2, FileCode2, Trash2, Edit2, Save, X,
+  Send, Loader2, Code, Play, CheckCircle2, FileCode2, Trash2, Edit2, Save, X, Copy,
   Calendar, Terminal, Check, PlayCircle, MoreVertical, ArrowUp, ArrowDown, Sparkles, Cpu,
   Scissors, Search, Database
 } from 'lucide-react';
@@ -77,6 +77,38 @@ const formatExecutionOutput = (stdout, prompts, values) => {
   }
   
   return prependedInputs + formatted;
+};
+
+const AiCodeBlock = ({ code, language }) => {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      console.error("Failed to copy text: ", err);
+    }
+  };
+
+  return (
+    <div className="my-3.5 rounded-xl border border-slate-200 overflow-hidden shadow-sm bg-slate-950 text-slate-200 font-mono text-[12px] select-text">
+      <div className="flex justify-between items-center px-4 py-1.5 bg-slate-900 border-b border-slate-800 text-[10px] text-slate-400 font-extrabold select-none">
+        <span className="uppercase tracking-wider text-indigo-400">{language || 'code'}</span>
+        <button 
+          onClick={handleCopy} 
+          className="text-slate-450 hover:text-white hover:bg-slate-800 px-2 py-0.5 rounded transition-all flex items-center gap-1 cursor-pointer"
+        >
+          {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+          {copied ? 'Copied!' : 'Copy'}
+        </button>
+      </div>
+      <pre className="p-3.5 overflow-x-auto custom-scrollbar whitespace-pre leading-normal">
+        <code className="text-slate-100 font-mono">{code}</code>
+      </pre>
+    </div>
+  );
 };
 
 const NotebookTimeline = () => {
@@ -841,6 +873,8 @@ CRITICAL INSTRUCTION FOR CORRECTED CODE:
             chunks.push(fullText.slice(i, i + chunkSize));
           }
 
+          let combinedMarkdown = "";
+
           for (let i = 0; i < chunks.length; i++) {
             if ((userData?.tokensUsed || 0) >= 100000000) {
               alert(`⚠️ Daily Groq Token Limit Reached! You have reached your daily budget of 100,000,000 tokens. Please wait ${getHoursUntilReset()} hours to reset. Remaining chunks skipped.`);
@@ -854,41 +888,50 @@ CRITICAL INSTRUCTION FOR CORRECTED CODE:
               const resObj = await processWithGroq(dataToProcess, "extract_blocks");
               const aiBlocksStr = resObj.text;
               updateUserTokenUsage(resObj.usage.total_tokens, 0);
+              
               const jsonMatch = aiBlocksStr.match(/\{[\s\S]*\}/s) || aiBlocksStr.match(/\[.*\]/s);
               if (jsonMatch) {
                 const parsed = JSON.parse(jsonMatch[0]);
                 const blocks = parsed.blocks || (Array.isArray(parsed) ? parsed : []);
-                const newEntriesList = [];
+                
                 for (const block of blocks) {
-                  const cellEntryData = {
-                    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                    type: block.type || 'text',
-                    content: block.content || '',
-                    language: block.language || null,
-                    output: block.output || null,
-                    aiExample: block.aiExample || null,
-                    topic: block.topic || null,
-                    source: 'PDF Upload'
-                  };
-                  const docId = await addNotebookEntry(currentUser.uid, day || '1', cellEntryData);
-                  newEntriesList.push({ id: docId, ...cellEntryData });
+                  const blockContent = block.content ? block.content.replace(/\\n/g, '\n') : '';
+                  if (block.type === 'code') {
+                    combinedMarkdown += `\n\n### ${block.topic || 'Code Snippet'}\n\n\`\`\`${block.language || 'python'}\n${blockContent}\n\`\`\`\n`;
+                    if (block.output) {
+                      const blockOutput = block.output.replace(/\\n/g, '\n');
+                      combinedMarkdown += `\n*Output:*\n\`\`\`\n${blockOutput}\n\`\`\`\n`;
+                    }
+                    if (block.aiExample) {
+                      const blockAiExample = block.aiExample.replace(/\\n/g, '\n');
+                      combinedMarkdown += `\n*Explanation:*\n${blockAiExample}\n`;
+                    }
+                  } else {
+                    combinedMarkdown += `\n\n${blockContent}`;
+                  }
                 }
-                setEntries(prev => [...prev, ...newEntriesList]);
               } else {
-                throw new Error("No JSON found in response");
+                combinedMarkdown += `\n\n${aiBlocksStr.replace(/\\n/g, '\n')}`;
               }
             } catch (err) {
               console.error("Groq Chunk Error:", err);
-              const cellEntryData = {
-                timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                type: 'text',
-                content: chunkText,
-                source: 'PDF Upload (Raw)'
-              };
-              const docId = await addNotebookEntry(currentUser.uid, day || '1', cellEntryData);
-              setEntries(prev => [...prev, { id: docId, ...cellEntryData }]);
+              combinedMarkdown += `\n\n${chunkText}`;
             }
           }
+
+          combinedMarkdown = combinedMarkdown.trim();
+
+          if (combinedMarkdown) {
+            const cellEntryData = {
+              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              type: 'text',
+              content: combinedMarkdown,
+              source: 'PDF Upload'
+            };
+            const docId = await addNotebookEntry(currentUser.uid, day || '1', cellEntryData);
+            setEntries(prev => [...prev, { id: docId, ...cellEntryData }]);
+          }
+
           setIsAnalyzing(false);
           setAnalysisStatus('');
         } catch (err) {
@@ -1702,13 +1745,61 @@ Please output a corrected step-by-step trace. Follow the exact same formatting r
 
                       {/* AI Explanation Area */}
                       {cell.aiResult && (
-                         <div className="w-full flex items-start gap-2 mt-2">
-                            <div className="w-10 shrink-0"></div>
-                            <div className="flex-1 bg-indigo-50/50 border border-indigo-100 p-4 rounded-lg relative shadow-sm">
-                               <button onClick={() => updateCell(cell.id, { aiResult: '' })} className="absolute top-3 right-3 text-gray-400 hover:text-gray-700"><X className="w-4 h-4"/></button>
-                               <h4 className="text-xs font-bold text-indigo-800 mb-1 uppercase tracking-wider flex items-center gap-2"><Brain className="w-4 h-4"/> AI Assistant</h4>
-                               <div className="text-[13px] leading-snug text-gray-700 whitespace-pre-wrap [&>p]:mb-2 [&>h1]:mb-2 [&>h1]:text-sm [&>h2]:mb-2 [&>h2]:text-sm [&>h3]:mb-2 [&>h3]:text-sm [&>ul]:mb-2 [&>ul]:pl-4 [&>ul]:list-disc [&>ol]:mb-2 [&>ol]:pl-4 [&>ol]:list-decimal [&>pre]:mb-2">
-                                 <ReactMarkdown>{cell.aiResult}</ReactMarkdown>
+                         <div className="w-full flex items-start gap-3 mt-3 animate-in slide-in-from-bottom-2 duration-300">
+                            {/* Pulsing glow AI avatar */}
+                            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-500 via-purple-500 to-pink-500 flex items-center justify-center text-white shadow-md shadow-indigo-500/20 shrink-0 relative mt-0.5">
+                               <Brain className="w-5 h-5 animate-pulse" />
+                               <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-emerald-500 border-2 border-white rounded-full"></span>
+                            </div>
+
+                            {/* Glassmorphic premium card */}
+                            <div className="flex-1 bg-gradient-to-br from-white via-white to-indigo-50/20 border border-indigo-100/80 p-5 rounded-2xl relative shadow-[0_8px_30px_rgb(99,102,241,0.03)] hover:shadow-[0_12px_40px_rgb(99,102,241,0.05)] transition-all">
+                               <button 
+                                 onClick={() => updateCell(cell.id, { aiResult: '' })} 
+                                 className="absolute top-4 right-4 text-gray-400 hover:text-rose-500 hover:bg-rose-50 p-1.5 rounded-lg transition-all cursor-pointer"
+                                 title="Close Explanation"
+                               >
+                                 <X className="w-4 h-4"/>
+                               </button>
+
+                               <div className="flex items-center gap-2 mb-3 select-none">
+                                  <span className="px-2 py-0.5 rounded bg-indigo-50 border border-indigo-150 text-[9px] font-black tracking-widest text-indigo-700 uppercase">AI Assistant</span>
+                                  <span className="text-[11px] font-bold text-slate-450 uppercase tracking-wider">Analysis & Correction</span>
+                               </div>
+
+                               <div className="text-[13px] leading-relaxed text-gray-700">
+                                 <ReactMarkdown
+                                   components={{
+                                     h3: ({children}) => <h3 className="text-[13px] font-black text-indigo-950 mt-4 mb-2.5 first:mt-0 flex items-center gap-2 border-b border-indigo-100/40 pb-1">{children}</h3>,
+                                     h4: ({children}) => <h4 className="text-[10.5px] font-black text-slate-700 uppercase tracking-widest mt-4.5 mb-2 flex items-center gap-1.5">{children}</h4>,
+                                     p: ({children}) => <p className="text-[13px] text-slate-600 leading-relaxed mb-3 last:mb-0">{children}</p>,
+                                     ul: ({children}) => <ul className="list-disc pl-5 mb-3 space-y-1.5 text-slate-600 text-[13px]">{children}</ul>,
+                                     ol: ({children}) => <ol className="list-decimal pl-5 mb-3 space-y-1.5 text-slate-600 text-[13px]">{children}</ol>,
+                                     li: ({children}) => <li className="leading-relaxed">{children}</li>,
+                                     code(props) {
+                                       const {children, className, node, ...rest} = props;
+                                       const match = /language-(\w+)/.exec(className || '');
+                                       const isInline = !className;
+
+                                       if (isInline) {
+                                         return (
+                                           <code className="bg-indigo-50 border border-indigo-100/50 text-indigo-700 px-1.5 py-0.5 rounded font-mono font-bold text-[12px]" {...rest}>
+                                             {children}
+                                           </code>
+                                         );
+                                       }
+
+                                       return (
+                                         <AiCodeBlock 
+                                           code={String(children).replace(/\n$/, '')} 
+                                           language={match ? match[1] : ''} 
+                                         />
+                                       );
+                                     }
+                                   }}
+                                 >
+                                   {cell.aiResult}
+                                 </ReactMarkdown>
                                </div>
                             </div>
                          </div>
@@ -1744,7 +1835,7 @@ Please output a corrected step-by-step trace. Follow the exact same formatting r
                   <div className="flex justify-center py-20">
                     <Loader2 className="w-10 h-10 animate-spin text-indigo-600" />
                   </div>
-                ) : entries.length === 0 ? (
+                ) : (entries.length === 0 && !isAnalyzing) ? (
                   <div className="flex flex-col items-center justify-center py-24 bg-white border border-gray-200 rounded-3xl shadow-sm">
                     <motion.div
                       animate={{ y: [0, -15, 0] }}
@@ -1995,7 +2086,7 @@ Please output a corrected step-by-step trace. Follow the exact same formatting r
                                     )}
                                   </div>
                                   <div className="prose prose-indigo prose-sm sm:prose-base max-w-4xl prose-pre:overflow-x-auto prose-pre:max-w-full text-gray-800 leading-relaxed font-medium">
-                                    <ReactMarkdown>{entry.content}</ReactMarkdown>
+                                    <ReactMarkdown>{entry.content ? entry.content.replace(/\\n/g, '\n') : ''}</ReactMarkdown>
                                   </div>
                                 </div>
                               );

@@ -5,7 +5,28 @@ const { exec } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-require('dotenv').config();
+require('dotenv').config({ path: require('path').resolve(__dirname, '../.env') });
+
+const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
+const multer = require('multer');
+
+// Configure S3 client for Cloudflare R2
+const s3Client = new S3Client({
+  region: 'auto',
+  endpoint: process.env.R2_ENDPOINT || 'https://ed3a5cbf8b0f0c0a98daaca79840d0f9.r2.cloudflarestorage.com',
+  credentials: {
+    accessKeyId: process.env.R2_ACCESS_KEY_ID || '',
+    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || '',
+  },
+});
+
+// Configure multer for memory file storage
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 10 * 1024 * 1024, // 10MB limit
+  },
+});
 
 const app = express();
 app.use(cors());
@@ -185,6 +206,39 @@ app.post('/api/lint', (req, res) => {
     });
   } else {
     res.json({ errors: [] });
+  }
+});
+
+// File Upload to Cloudflare R2 Bucket
+app.post('/api/upload', upload.single('file'), async (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ error: 'No file uploaded' });
+  }
+
+  const bucketName = process.env.R2_BUCKET_NAME || 'vs-game';
+  
+  // Create a unique file name
+  const fileExtension = path.extname(req.file.originalname);
+  const fileName = `${Date.now()}_${Math.floor(Math.random() * 100000)}${fileExtension}`;
+
+  try {
+    const command = new PutObjectCommand({
+      Bucket: bucketName,
+      Key: fileName,
+      Body: req.file.buffer,
+      ContentType: req.file.mimetype,
+    });
+
+    await s3Client.send(command);
+
+    // Construct public R2 download link
+    const publicPrefix = process.env.R2_PUBLIC_URL_PREFIX || `https://pub-ed3a5cbf8b0f0c0a98daaca79840d0f9.r2.dev`;
+    const fileUrl = `${publicPrefix}/${fileName}`;
+
+    res.json({ url: fileUrl });
+  } catch (error) {
+    console.error('Error uploading to R2:', error);
+    res.status(500).json({ error: 'Failed to upload file to Cloudflare R2 storage' });
   }
 });
 

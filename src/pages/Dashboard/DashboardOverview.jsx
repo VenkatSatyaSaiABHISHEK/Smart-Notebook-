@@ -17,16 +17,48 @@ import {
   BookOpen,
   Save,
   X,
-  Flame
+  Flame,
+  Terminal,
+  Trophy,
+  Database,
+  Activity,
+  ExternalLink,
+  Loader2,
+  ShieldAlert
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useNavigate } from 'react-router-dom';
 import { getTasks, addTask, updateTask, deleteTask } from '../../services/notebookService';
+import { generateSSOToken, getPartnerActivities } from '../../services/ssoService';
 
 const DashboardOverview = () => {
   const { currentUser, userData } = useAuth();
+  const navigate = useNavigate();
+  
+  // Coming Soon Modal State
+  const [comingSoonModal, setComingSoonModal] = useState({ isOpen: false, appName: '', appId: '' });
+  
+  // Profile Update Required Alert State
+  const [showUpdateProfileModal, setShowUpdateProfileModal] = useState(false);
+
+  useEffect(() => {
+    if (userData && userData.onboardingCompleted) {
+      // Check if any critical profile data is missing
+      const isIncomplete = !userData.phone || !userData.rollNo || !userData.collegeName || !userData.graduationYear;
+      if (isIncomplete) {
+        setShowUpdateProfileModal(true);
+      }
+    }
+  }, [userData]);
+  
   const [currentDay, setCurrentDay] = useState(1);
   const [todayTasks, setTodayTasks] = useState([]);
   const [loadingTasks, setLoadingTasks] = useState(true);
+  
+  // SSO Partner Ecosystem State
+  const [partnerActivities, setPartnerActivities] = useState([]);
+  const [loadingActivities, setLoadingActivities] = useState(true);
+  const [isLaunchingApp, setIsLaunchingApp] = useState(null); // 'playground' | 'exam' | null
   
   // Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -107,6 +139,84 @@ const DashboardOverview = () => {
 
     loadTasks();
   }, [currentUser]);
+
+  // Load partner activities and refresh when returning to page (tab focus)
+  useEffect(() => {
+    const loadActivities = async () => {
+      if (!currentUser?.uid) return;
+      setLoadingActivities(true);
+      try {
+        const activities = await getPartnerActivities(currentUser.uid);
+        setPartnerActivities(activities);
+      } catch (err) {
+        console.error("Error loading partner activities:", err);
+      } finally {
+        setLoadingActivities(false);
+      }
+    };
+    
+    loadActivities();
+    
+    const handleFocus = () => {
+      loadActivities();
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
+  }, [currentUser]);
+
+  const handleDashboardLaunchApp = (appId) => {
+    if (!currentUser?.uid) return;
+    const appName = appId === 'playground' ? 'Dev-Arena Playground' : 'Placement MCQ Arena';
+    setComingSoonModal({ isOpen: true, appName, appId });
+  };
+
+  const handleConfirmDashboardLaunch = async () => {
+    const { appId } = comingSoonModal;
+    setComingSoonModal({ isOpen: false, appName: '', appId: '' });
+    setIsLaunchingApp(appId);
+    
+    try {
+      // Determine target app ID for SSO database routing
+      const targetAppId = appId === 'playground' ? 'playground' : 'exam';
+      
+      const studentDetails = {
+        phone: userData?.phone || '',
+        rollNo: userData?.rollNo || '',
+        collegeName: userData?.collegeName || '',
+        btechYear: userData?.btechYear || '',
+        resumeUrl: userData?.resumeUrl || '',
+        resumeScore: userData?.resumeScore || null
+      };
+
+      // Generate SSO Token inside target database
+      const token = await generateSSOToken(
+        currentUser.uid, 
+        userData?.fullName, 
+        currentUser.email, 
+        targetAppId,
+        studentDetails
+      );
+      
+      // Determine target URL
+      let targetUrl = '';
+      if (appId === 'playground') {
+        targetUrl = window.location.origin + `/#/partner-app-2?sso_token=${token}`;
+      } else if (appId === 'exam') {
+        const interviewBase = import.meta.env.VITE_INTERVIEW_APP_URL || (window.location.origin + '/#/partner-app-3');
+        targetUrl = `${interviewBase}${interviewBase.includes('?') ? '&' : '?'}sso_token=${token}`;
+      }
+      
+      // Open in a new tab to simulate navigating to another website
+      setTimeout(() => {
+        window.open(targetUrl, '_blank');
+        setIsLaunchingApp(null);
+      }, 800);
+    } catch (err) {
+      console.error("Dashboard launch failed", err);
+      setIsLaunchingApp(null);
+      alert("Failed to create SSO session.");
+    }
+  };
 
   // Typewriter placeholders for Add Manual Task modal
   const placeholders = [
@@ -526,6 +636,82 @@ ReactDOM.createRoot(rootEl).render(<App />);`
             />
           </div>
 
+          {/* SSO Partner Ecosystem */}
+          <div className="space-y-4 pt-4">
+            <h2 className="text-[20px] font-bold text-[#111827] flex items-center gap-2">
+              <Database className="w-5 h-5 text-gray-400" /> SSO Partner Ecosystem
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              
+              {/* App 2 Card */}
+              <div className="bg-white border border-[#e5e7eb] rounded-[24px] p-6 shadow-sm hover:shadow-md transition-all flex flex-col justify-between group text-left">
+                <div>
+                  <div className="flex justify-between items-start mb-4">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-500">
+                      <Terminal className="w-5 h-5" />
+                    </div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-50 text-emerald-600 border border-emerald-100/50">
+                      Active Sync
+                    </span>
+                  </div>
+                  <h3 className="text-base font-bold text-gray-900 mb-1 group-hover:text-indigo-650 transition-colors">Dev-Arena Sandbox</h3>
+                  <p className="text-xs text-gray-500 leading-relaxed mb-4">
+                    A secure, isolated code execution playground for Python and C development. No credentials required.
+                  </p>
+                </div>
+                <button
+                  onClick={() => handleDashboardLaunchApp('playground')}
+                  disabled={isLaunchingApp !== null}
+                  className="w-full py-2.5 rounded-xl font-bold bg-[#1a1a1a] hover:bg-gray-800 text-white text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                >
+                  {isLaunchingApp === 'playground' ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Securing Session...
+                    </>
+                  ) : (
+                    <>
+                      Launch Sandbox <ArrowRight className="w-3.5 h-3.5" />
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* App 3 Card */}
+              <div className="bg-white border border-[#e5e7eb] rounded-[24px] p-6 shadow-sm hover:shadow-md transition-all flex flex-col justify-between group text-left">
+                <div>
+                  <div className="flex justify-between items-start mb-4">
+                    <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
+                      <Trophy className="w-5 h-5" />
+                    </div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-50 text-indigo-600 border border-indigo-100/50">
+                      Sync Enabled
+                    </span>
+                  </div>
+                  <h3 className="text-base font-bold text-gray-900 mb-1 group-hover:text-indigo-650 transition-colors">MCQ Placement Prep</h3>
+                  <p className="text-xs text-gray-500 leading-relaxed mb-4">
+                    Rigorous assessment simulator with real-time scoring. Results synchronize directly to your student record.
+                  </p>
+                </div>
+                <button
+                  onClick={() => handleDashboardLaunchApp('exam')}
+                  disabled={isLaunchingApp !== null}
+                  className="w-full py-2.5 rounded-xl font-bold bg-[#1a1a1a] hover:bg-gray-800 text-white text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                >
+                  {isLaunchingApp === 'exam' ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Securing Session...
+                    </>
+                  ) : (
+                    <>
+                      Launch Prep Arena <ArrowRight className="w-3.5 h-3.5" />
+                    </>
+                  )}
+                </button>
+              </div>
+
+            </div>
+          </div>
+
         </div>
 
         {/* RIGHT COLUMN (5 cols): Pomodoro, Flashcard, & Highlights */}
@@ -692,6 +878,54 @@ ReactDOM.createRoot(rootEl).render(<App />);`
                 Read Master Note <ArrowRight className="w-4 h-4 ml-1" />
               </div>
             </div>
+
+            {/* Ecosystem Activity Log */}
+            <div className="bg-white border border-[#e5e7eb] rounded-[24px] p-6 shadow-sm space-y-4">
+              <h3 className="text-lg font-bold text-[#111827] flex items-center gap-2">
+                <Activity className="w-5 h-5 text-indigo-500 animate-pulse" /> Ecosystem Activity Log
+              </h3>
+              
+              {loadingActivities ? (
+                <div className="text-center text-xs text-gray-400 py-6">Loading activities...</div>
+              ) : partnerActivities.length > 0 ? (
+                <div className="space-y-3 max-h-[280px] overflow-y-auto pr-1">
+                  {partnerActivities.map((act) => (
+                    <div key={act.id} className="p-3.5 bg-gray-50/60 rounded-2xl border border-gray-100 flex items-start gap-3 text-left">
+                      <div className="mt-0.5 shrink-0">
+                        {act.app.includes("Playground") ? (
+                          <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-500 flex items-center justify-center">
+                            <Terminal className="w-3.5 h-3.5" />
+                          </div>
+                        ) : (
+                          <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-500 flex items-center justify-center">
+                            <Trophy className="w-3.5 h-3.5" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex justify-between items-start gap-2">
+                          <span className="text-[10px] font-black uppercase text-gray-400 tracking-wider truncate font-mono">
+                            {act.app.split(" (")[0]}
+                          </span>
+                          <span className="text-[10px] text-gray-400 font-bold shrink-0">
+                            {new Date(act.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                        </div>
+                        <p className="text-[13px] font-bold text-gray-900 mt-0.5 leading-snug">{act.action}</p>
+                        {act.details && (
+                          <p className="text-[11px] text-gray-500 font-medium mt-0.5 italic truncate">{act.details}</p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-center py-8 bg-gray-50/30 rounded-2xl border border-dashed border-gray-200">
+                  <p className="text-xs text-gray-400 font-bold">No external activity synced yet.</p>
+                  <p className="text-[11px] text-gray-500 mt-1 max-w-[200px] mx-auto leading-normal">Launch partner applications from the dashboard to generate activity logs.</p>
+                </div>
+              )}
+            </div>
           </div>
 
         </div>
@@ -818,6 +1052,109 @@ ReactDOM.createRoot(rootEl).render(<App />);`
           </div>
         )}
       </AnimatePresence>
+
+      {/* SSO Coming Soon Modal */}
+      <AnimatePresence>
+        {comingSoonModal.isOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setComingSoonModal({ isOpen: false, appName: '', appId: '' })}
+              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="bg-white rounded-[24px] border border-gray-200 shadow-2xl p-6 max-w-sm w-full relative z-10 space-y-4 text-center text-gray-905"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 mx-auto">
+                <Database className="w-6 h-6 animate-pulse" />
+              </div>
+              
+              <div className="space-y-1">
+                <h3 className="text-lg font-black text-gray-900 leading-tight">SSO Connection Ready!</h3>
+                <p className="text-[10px] text-gray-400 font-bold uppercase tracking-wider">{comingSoonModal.appName}</p>
+              </div>
+
+              <p className="text-xs text-gray-500 leading-relaxed text-gray-600">
+                The Single Sign-On engine and database activity sync for this application are fully configured. The link will go live once the website is deployed!
+              </p>
+              
+              <div className="bg-gray-50 rounded-xl p-3 text-left border border-gray-150">
+                <p className="text-[11px] font-bold text-indigo-600 uppercase tracking-wider mb-1">Developer Mode</p>
+                <p className="text-[11px] text-gray-500 leading-normal">
+                  You can launch a local sandbox simulation to verify that SSO tokens resolve and activities save to Firestore correctly.
+                </p>
+              </div>
+
+              <div className="pt-2 flex flex-col gap-2">
+                <button
+                  onClick={handleConfirmDashboardLaunch}
+                  className="w-full py-2.5 rounded-xl font-bold bg-[#1a1a1a] hover:bg-gray-800 text-white text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" /> Launch Local Test Simulation
+                </button>
+                <button
+                  onClick={() => setComingSoonModal({ isOpen: false, appName: '', appId: '' })}
+                  className="w-full py-2.5 rounded-xl font-semibold text-gray-500 hover:bg-gray-100 transition-colors text-xs cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Profile Update Required Alert Modal */}
+      <AnimatePresence>
+        {showUpdateProfileModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 bg-black/60 backdrop-blur-md pointer-events-auto"
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="bg-white rounded-[28px] border border-gray-200 shadow-2xl p-8 max-w-md w-full relative z-10 space-y-5 text-center text-gray-905"
+            >
+              <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-500 mx-auto shadow-sm">
+                <ShieldAlert className="w-7 h-7 animate-bounce" />
+              </div>
+              
+              <div className="space-y-1">
+                <h3 className="text-xl font-black text-gray-900 leading-tight">Profile Setup Required</h3>
+                <p className="text-xs text-amber-500 font-bold uppercase tracking-wider">Ecosystem Verification Upgrade</p>
+              </div>
+
+              <p className="text-sm text-gray-500 leading-relaxed">
+                We've upgraded LearnLoop to support **Single Sign-On (SSO)** and **Digital ID Credentials** across all partner apps.
+              </p>
+              <p className="text-xs text-gray-400 leading-normal">
+                To link your student records, please fill in your missing academic details (Roll Number, Phone Number, College, and Resume).
+              </p>
+
+              <div className="pt-3">
+                <button
+                  onClick={() => navigate('/onboarding')}
+                  className="w-full py-3.5 rounded-2xl font-bold text-white text-sm flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg hover:brightness-95 bg-indigo-650"
+                  style={{ backgroundColor: userData?.accentColor || '#6366f1', boxShadow: `0 8px 20px ${(userData?.accentColor || '#6366f1')}40` }}
+                >
+                  <Sparkles className="w-4 h-4" /> Update My Profile Details
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
     </div>
   );
 };

@@ -27,8 +27,13 @@ import Signup from './pages/Auth/Signup';
 import ForgotPassword from './pages/Auth/ForgotPassword';
 import Onboarding from './pages/Auth/Onboarding';
 
+// Partner SSO Pages
+import App2Playground from './pages/PartnerApps/App2Playground';
+import App3Exam from './pages/PartnerApps/App3Exam';
+
 import Settings from './pages/Dashboard/Settings';
 import DemoTry from './pages/DemoTry';
+import StudentCardPublic from './pages/StudentCardPublic';
 
 // Wrapper for Dashboard Layout
 const DashboardLayout = ({ children, theme, toggleTheme }) => {
@@ -47,7 +52,7 @@ const DashboardLayout = ({ children, theme, toggleTheme }) => {
 
       <div className="flex min-h-screen overflow-hidden">
         <Sidebar />
-        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        <div className="flex-1 flex flex-col min-w-0 overflow-hidden pl-20">
           <main className="flex-1 overflow-x-hidden overflow-y-auto bg-transparent relative min-h-0">
             {children}
           </main>
@@ -103,6 +108,11 @@ function App() {
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="/onboarding" element={<ProtectedRoute><Onboarding /></ProtectedRoute>} />
             <Route path="/shared-notebook/:userId" element={<SharedNotebook />} />
+            <Route path="/student-card/:userId" element={<StudentCardPublic />} />
+            
+            {/* Partner SSO Routes */}
+            <Route path="/partner-app-2" element={<App2Playground />} />
+            <Route path="/partner-app-3" element={<App3Exam />} />
             
             {/* Protected Dashboard Routes */}
             <Route path="/dashboard" element={<ProtectedRoute><DashboardLayout theme={theme} toggleTheme={toggleTheme}><DashboardOverview /></DashboardLayout></ProtectedRoute>} />

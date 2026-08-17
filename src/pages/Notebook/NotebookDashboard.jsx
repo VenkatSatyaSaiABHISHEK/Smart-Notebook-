@@ -12,6 +12,29 @@ const NotebookDashboard = () => {
   const [completedDaysList, setCompletedDaysList] = useState([]);
   const [isLoadingCompleted, setIsLoadingCompleted] = useState(true);
   const [isCopied, setIsCopied] = useState(false);
+  // Get notebooks from user profile or fallback to defaults
+  const userNotebooks = useMemo(() => {
+    if (userData && Array.isArray(userData.notebooks) && userData.notebooks.length > 0) {
+      return userData.notebooks;
+    }
+    return [
+      { id: 'active', name: 'Active Semester', startDate: userData?.startDate || new Date().toISOString().split('T')[0] },
+      { id: 'previous_crt', name: 'Previous CRT (4th Year)', startDate: '2026-05-13' }
+    ];
+  }, [userData]);
+
+  const [selectedPhase, setSelectedPhase] = useState('active');
+
+  // Sync selectedPhase to first available notebook when list updates
+  useEffect(() => {
+    if (userNotebooks.length > 0 && !userNotebooks.some(n => n.id === selectedPhase)) {
+      setSelectedPhase(userNotebooks[0].id);
+    }
+  }, [userNotebooks, selectedPhase]);
+
+  // Pagination State for Days
+  const [activeChunkIdx, setActiveChunkIdx] = useState(0);
+  const chunkSize = 20;
 
   const handleShare = () => {
     if (userData?.uid) {
@@ -26,7 +49,10 @@ const NotebookDashboard = () => {
     return () => clearInterval(timer);
   }, []);
 
-  const startDateStr = userData?.startDate || new Date().toISOString().split('T')[0];
+  const startDateStr = useMemo(() => {
+    const activeNotebook = userNotebooks.find(n => n.id === selectedPhase);
+    return activeNotebook ? activeNotebook.startDate : (userData?.startDate || new Date().toISOString().split('T')[0]);
+  }, [selectedPhase, userNotebooks, userData?.startDate]);
 
   const { currentDay, windowDates, windowDays } = useMemo(() => {
     const start = new Date(startDateStr);
@@ -107,7 +133,24 @@ const NotebookDashboard = () => {
     });
   }, [windowDays, currentDay, completedDaysList]);
 
+  // Auto-focus pagination tab containing the active current day on load
+  useEffect(() => {
+    if (actionPlan.length > 0 && currentDay) {
+      const idx = actionPlan.findIndex(a => a.day === currentDay);
+      if (idx !== -1) {
+        const initialTab = Math.floor(idx / chunkSize);
+        setActiveChunkIdx(initialTab);
+      }
+    }
+  }, [actionPlan, currentDay]);
+
   const missedCount = actionPlan.filter(a => a.status === 'missed').length;
+
+  // Pagination Slice Calculations
+  const totalDays = actionPlan.length;
+  const chunkCount = Math.ceil(totalDays / chunkSize);
+  const visibleActions = actionPlan.slice(activeChunkIdx * chunkSize, (activeChunkIdx + 1) * chunkSize);
+  const visibleDates = windowDates.slice(activeChunkIdx * chunkSize, (activeChunkIdx + 1) * chunkSize);
 
   return (
     <div className="p-6 md:p-10 lg:p-16 max-w-[1200px] mx-auto min-h-full font-sans bg-[#f9fafb]">
@@ -140,15 +183,35 @@ const NotebookDashboard = () => {
 
       {/* Daily Action Plan */}
       <div className="bg-white border border-gray-200 rounded-[24px] p-8 shadow-sm mb-10 min-h-[260px]">
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-6 gap-4 border-b border-gray-100 pb-4">
           <div>
             <h2 className="text-xl font-bold text-[#111827]">Daily Action Plan</h2>
             <p className="text-sm text-gray-500 mt-1">Track your daily uploads. Don't break the chain!</p>
           </div>
-          <div className="flex items-center gap-4 text-xs font-bold text-gray-500">
-            <div className="flex items-center gap-1.5"><div className="w-3 h-3 bg-red-500 rounded-sm" /> Missed</div>
-            <div className="flex items-center gap-1.5"><div className="w-3 h-3 bg-green-400 rounded-sm" /> Today</div>
-            <div className="flex items-center gap-1.5"><div className="w-3 h-3 bg-white border border-gray-300 rounded-sm" /> Completed</div>
+          
+          <div className="flex items-center gap-4 flex-wrap">
+            {/* Semester Phase Selector */}
+            <div className="flex bg-gray-150 p-1 rounded-xl shrink-0">
+              {userNotebooks.map((nb) => (
+                <button
+                  key={nb.id}
+                  onClick={() => setSelectedPhase(nb.id)}
+                  className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                    selectedPhase === nb.id
+                      ? 'bg-white text-indigo-650 shadow-sm'
+                      : 'text-gray-500 hover:text-gray-900'
+                  }`}
+                >
+                  {nb.name}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-4 text-xs font-bold text-gray-500">
+              <div className="flex items-center gap-1.5"><div className="w-3 h-3 bg-red-500 rounded-sm" /> Missed</div>
+              <div className="flex items-center gap-1.5"><div className="w-3 h-3 bg-green-400 rounded-sm" /> Today</div>
+              <div className="flex items-center gap-1.5"><div className="w-3 h-3 bg-white border border-gray-300 rounded-sm" /> Completed</div>
+            </div>
           </div>
         </div>
 
@@ -165,13 +228,46 @@ const NotebookDashboard = () => {
           </div>
         ) : (
           <>
+            {/* Pagination Navigation Tabs */}
+            {chunkCount > 1 && (
+              <div className="flex flex-wrap gap-2 mb-6 border-b border-gray-100 pb-4">
+                {Array.from({ length: chunkCount }).map((_, idx) => {
+                  const startDay = actionPlan[idx * chunkSize].day;
+                  const endDay = actionPlan[Math.min((idx + 1) * chunkSize - 1, totalDays - 1)].day;
+                  const isActive = activeChunkIdx === idx;
+                  const containsToday = currentDay >= startDay && currentDay <= endDay;
+                  
+                  return (
+                    <button
+                      key={idx}
+                      onClick={() => setActiveChunkIdx(idx)}
+                      className={`px-4 py-2 text-xs font-bold rounded-xl border transition-all cursor-pointer flex items-center gap-1.5 ${
+                        isActive 
+                          ? 'text-white shadow-sm' 
+                          : 'bg-white border-gray-200 text-gray-500 hover:text-gray-900 hover:border-gray-300'
+                      }`}
+                      style={{
+                        backgroundColor: isActive ? (userData?.accentColor || '#6366f1') : undefined,
+                        borderColor: isActive ? (userData?.accentColor || '#6366f1') : undefined
+                      }}
+                    >
+                      Days {startDay} — {endDay}
+                      {containsToday && (
+                        <span className={`w-1.5 h-1.5 rounded-full ${isActive ? 'bg-white' : 'bg-green-500 animate-ping'}`} />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-3">
-              {actionPlan.map((action, idx) => (
+              {visibleActions.map((action, idx) => (
                 <motion.div 
-                  key={idx}
+                  key={action.day}
                   initial={{ scale: 0 }}
                   animate={{ scale: 1 }}
-                  transition={{ delay: idx * 0.1 }}
+                  transition={{ delay: idx * 0.03 }}
                   onClick={() => action.status !== 'future' && navigate(`/notebook/${action.day}`)}
                   className={`w-20 h-20 rounded-2xl flex flex-col items-center justify-center font-bold text-sm shadow-sm transition-all ${
                     action.status !== 'future' ? 'cursor-pointer hover:-translate-y-1' : 'cursor-not-allowed opacity-60'
@@ -183,11 +279,11 @@ const NotebookDashboard = () => {
                   }`}
                 >
                   <span className={`text-[10px] uppercase tracking-wider mb-1 ${action.status === 'missed' || action.status === 'today' ? 'text-white/80' : 'text-gray-400'}`}>
-                    {windowDates[idx] ? windowDates[idx].toLocaleDateString('en-US', { weekday: 'short' }) : ''}
+                    {visibleDates[idx] ? visibleDates[idx].toLocaleDateString('en-US', { weekday: 'short' }) : ''}
                   </span>
                   <span className="text-base">Day {action.day}</span>
                   <span className={`text-[10px] mt-1 ${action.status === 'missed' || action.status === 'today' ? 'text-white/80' : 'text-gray-400'}`}>
-                    {windowDates[idx] ? windowDates[idx].toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''}
+                    {visibleDates[idx] ? visibleDates[idx].toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''}
                   </span>
                 </motion.div>
               ))}
