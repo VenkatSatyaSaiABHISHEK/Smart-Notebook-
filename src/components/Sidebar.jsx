@@ -13,8 +13,7 @@ const Sidebar = () => {
   const navigate = useNavigate();
   const { currentUser, userData, logout } = useAuth();
   
-  // Coming Soon Modal State
-  const [comingSoonModal, setComingSoonModal] = useState({ isOpen: false, appName: '', appId: '' });
+  // Launch partner apps directly without modal
 
   const links = [
     { path: '/dashboard', icon: Home },
@@ -24,18 +23,11 @@ const Sidebar = () => {
     { path: '/community', icon: Network },
   ];
 
-  const handleLaunchPartnerApp = (appId) => {
+  const handleLaunchPartnerApp = async (appId) => {
     if (!currentUser?.uid) {
       alert("Please log in to access partner applications.");
       return;
     }
-    const appName = appId === 'playground' ? 'Dev-Arena Playground' : 'Placement MCQ Arena';
-    setComingSoonModal({ isOpen: true, appName, appId });
-  };
-
-  const handleConfirmLaunch = async () => {
-    const { appId } = comingSoonModal;
-    setComingSoonModal({ isOpen: false, appName: '', appId: '' });
     
     try {
       const targetAppId = appId === 'playground' ? 'playground' : 'exam';
@@ -159,61 +151,7 @@ const Sidebar = () => {
         </button>
       </div>
 
-      {/* Coming Soon Modal */}
-      <AnimatePresence>
-        {comingSoonModal.isOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setComingSoonModal({ isOpen: false, appName: '', appId: '' })}
-              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-            />
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="bg-white rounded-[24px] border border-gray-200 shadow-2xl p-6 max-w-sm w-full relative z-10 space-y-4 text-center text-gray-900"
-            >
-              <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-650 mx-auto">
-                <Database className="w-6 h-6 animate-pulse" />
-              </div>
-              
-              <div className="space-y-1">
-                <h3 className="text-lg font-black text-gray-900 leading-tight">SSO Connection Ready!</h3>
-                <p className="text-[10px] text-gray-400 font-bold uppercase tracking-wider">{comingSoonModal.appName}</p>
-              </div>
 
-              <p className="text-xs text-gray-500 leading-relaxed">
-                The Single Sign-On engine and database activity sync for this application are fully configured. The link will go live once the website is deployed!
-              </p>
-              
-              <div className="bg-gray-50 rounded-xl p-3 text-left border border-gray-150">
-                <p className="text-[11px] font-bold text-indigo-600 uppercase tracking-wider mb-1">Developer Mode</p>
-                <p className="text-[11px] text-gray-500 leading-normal">
-                  You can launch a local sandbox simulation to verify that SSO tokens resolve and activities save to Firestore correctly.
-                </p>
-              </div>
-
-              <div className="pt-2 flex flex-col gap-2">
-                <button
-                  onClick={handleConfirmLaunch}
-                  className="w-full py-2.5 rounded-xl font-bold bg-[#1a1a1a] hover:bg-gray-800 text-white text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" /> Launch Local Test Simulation
-                </button>
-                <button
-                  onClick={() => setComingSoonModal({ isOpen: false, appName: '', appId: '' })}
-                  className="w-full py-2.5 rounded-xl font-semibold text-gray-500 hover:bg-gray-100 transition-colors text-xs cursor-pointer"
-                >
-                  Close
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
 
     </div>
   );
